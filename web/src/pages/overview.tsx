@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { notify } from '../components/toasts';
 import { Badge, Button, Card, Screen } from '../components/ui';
 import { store } from '../data/store';
@@ -16,6 +16,7 @@ export function OverviewPage() {
   if (!bundle) return null;
 
   const editable = canEdit(bundle.kesht.id);
+  const detailsLabel = language === 'fa' ? 'جزئیات' : 'Details';
   const received = receivedMemberIds(bundle);
   const next = nextInOrder(bundle);
   const open = bundle.rounds.find((round) => round.status === 'open') ?? null;
@@ -39,10 +40,22 @@ export function OverviewPage() {
       {editable ? null : <span className="muted">{t('readOnly')}</span>}
 
       <Card>
-        <Badge
-          label={t(bundle.kesht.status)}
-          tone={bundle.kesht.status === 'active' ? 'green' : bundle.kesht.status === 'completed' ? 'stone' : 'gold'}
-        />
+        <div className="overview-status-row">
+          <Badge
+            label={t(bundle.kesht.status)}
+            tone={bundle.kesht.status === 'active' ? 'green' : bundle.kesht.status === 'completed' ? 'stone' : 'gold'}
+          />
+          <Link
+            className="details-icon"
+            to={`/k/${bundle.kesht.id}/priority`}
+            aria-label={detailsLabel}
+            title={detailsLabel}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 11v7M12 7h.01" />
+            </svg>
+          </Link>
+        </div>
         <span>{t('personCount', { count: localizeNumber(bundle.members.length, language) })}</span>
         <span className="muted">
           {formatMoney(bundle.kesht.monthlyAmount, language)} · {t('period')}:{' '}

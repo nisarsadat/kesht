@@ -50,6 +50,7 @@ export function Screen({
   title,
   children,
   footer,
+  headerAction,
   inTabs = false,
   backTo,
   form,
@@ -57,6 +58,7 @@ export function Screen({
   title: string;
   children: ReactNode;
   footer?: ReactNode;
+  headerAction?: ReactNode;
   inTabs?: boolean;
   backTo?: string;
   /**
@@ -88,6 +90,7 @@ export function Screen({
         </div>
         <h1 className="header-title">{title}</h1>
         <div className="header-side end">
+          {headerAction}
           <button
             type="button"
             className="chip icon-only"

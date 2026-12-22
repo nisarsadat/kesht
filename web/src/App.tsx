@@ -9,6 +9,7 @@ import { MembersPage } from './pages/members';
 import { MonthPage } from './pages/month';
 import { NewKeshtPage } from './pages/new-kesht';
 import { OverviewPage } from './pages/overview';
+import { PriorityChoosePage, PriorityDetailsPage, PriorityPasswordPage } from './pages/priority';
 import { ResetPasswordPage } from './pages/reset-password';
 import { SharePage } from './pages/share';
 import { SignInPage } from './pages/signin';
@@ -151,6 +152,31 @@ function Shell() {
           </Route>
 
           {/* Sharing and the member form are full screens, outside the tab layout. */}
+          <Route
+            path="/k/:id/priority"
+            element={
+              <RequireAuth>
+                <PriorityDetailsPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/k/:id/priority/password"
+            element={
+              <RequireAuth>
+                <PriorityPasswordPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/k/:id/priority/choose"
+            element={
+              <RequireAuth>
+                <PriorityChoosePage />
+              </RequireAuth>
+            }
+          />
+
           <Route
             path="/k/:id/share"
             element={

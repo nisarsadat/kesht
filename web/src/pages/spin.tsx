@@ -34,22 +34,37 @@ export function SpinPage() {
     (member) => member.id === round?.recipientMemberId,
   );
   const pot = bundle.kesht.monthlyAmount * bundle.members.length;
-
-  /** Records the recipient and celebrates the name on a popup. */
-  function assign(memberId: string, name: string): void {
+  const priorityRemainingIds = store.getSpinPriorityRemainingMemberIds(keshtId);
+  // All eligible names stay on the wheel. During the first priority spins,
+  // only the remaining selected members can win.
+  const priorityEligible = eligible.filter((member) => priorityRemainingIds.includes(member.id));
+  const winnerIndexes = priorityEligible.length > 0
+    ? eligible.reduce<number[]>((indexes, member, index) => {
+        if (priorityRemainingIds.includes(member.id)) indexes.push(index);
+        return indexes;
+      }, [])
+    : undefined;
+  /** Records the recipient, uses a priority turn if needed, then celebrates. */
+  async function assign(memberId: string, name: string): Promise<void> {
     setError('');
     try {
       store.setRecipient(keshtId, memberId);
+      if (priorityRemainingIds.includes(memberId)) {
+        await store.consumeSpinPriorityWinner(keshtId, memberId);
+      }
       setWinner({ id: memberId, name });
     } catch (caught) {
       setError(errorFrom(caught, 'round_not_open'));
     }
   }
 
-  function payWinner(): void {
+  async function payWinner(): Promise<void> {
     setError('');
     try {
       store.closeRound(keshtId);
+      if (winner && priorityRemainingIds.includes(winner.id)) {
+        await store.consumeSpinPriorityWinner(keshtId, winner.id);
+      }
       setWinner(null);
       notify(t('notifyMonthClosed'));
       navigate(`/k/${keshtId}/month`);
@@ -113,10 +128,11 @@ export function SpinPage() {
           names={eligible.map((member) => member.name)}
           label={t('spinNow')}
           busyLabel={t('spinning')}
+          winnerIndexes={winnerIndexes}
           onResult={(index) => {
             const person = eligible[index];
             if (!person) return;
-            assign(person.id, person.name);
+            void assign(person.id, person.name);
           }}
         />
         <div className="spin-stats">
@@ -172,7 +188,7 @@ export function SpinPage() {
           onClick={() => {
             if (!manualId) return;
             const person = eligible.find((member) => member.id === manualId);
-            assign(manualId, person?.name ?? '');
+            void assign(manualId, person?.name ?? '');
           }}
         />
       </Card>

@@ -55,6 +55,8 @@ type LocalState = {
   language?: Language;
   theme?: ThemeName;
   bundles?: Record<string, Bundle>;
+  spinPriorities?: Record<string, string[]>;
+  spinPriorityRemaining?: Record<string, string[]>;
 };
 
 function readLocal(): LocalState {
@@ -67,6 +69,8 @@ function readLocal(): LocalState {
       language: parsed.language === 'en' ? 'en' : 'fa',
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
       bundles: parsed.bundles && typeof parsed.bundles === 'object' ? parsed.bundles : {},
+      spinPriorities: parsed.spinPriorities && typeof parsed.spinPriorities === 'object' ? parsed.spinPriorities : {},
+      spinPriorityRemaining: parsed.spinPriorityRemaining && typeof parsed.spinPriorityRemaining === 'object' ? parsed.spinPriorityRemaining : {},
     };
   } catch {
     return {};
@@ -157,6 +161,8 @@ export class KeshtStore {
   readonly mode: Mode = neon ? 'cloud' : 'local';
 
   private bundles: Record<string, Bundle> = {};
+  private spinPriorities: Record<string, string[]> = {};
+  private spinPriorityRemaining: Record<string, string[]> = {};
   private roles: Record<string, Role> = {};
   private prefs: Prefs = { language: 'fa', theme: 'light' };
   private userId: string | null = null;
@@ -171,6 +177,8 @@ export class KeshtStore {
     if (this.mode === 'local') {
       const local = readLocal();
       this.bundles = local.bundles ?? {};
+      this.spinPriorities = local.spinPriorities ?? {};
+      this.spinPriorityRemaining = local.spinPriorityRemaining ?? {};
       this.prefs = { language: local.language ?? 'fa', theme: local.theme === 'dark' ? 'dark' : 'light' };
       this.loaded = true;
     } else {
@@ -183,6 +191,8 @@ export class KeshtStore {
       if (this.mode === 'local') {
         const local = readLocal();
         this.bundles = local.bundles ?? {};
+        this.spinPriorities = local.spinPriorities ?? {};
+        this.spinPriorityRemaining = local.spinPriorityRemaining ?? {};
         this.prefs = { language: local.language ?? 'fa', theme: local.theme === 'dark' ? 'dark' : 'light' };
       } else {
         this.prefs = readPrefs();
@@ -214,7 +224,7 @@ export class KeshtStore {
       if (this.mode === 'local') {
         globalThis.localStorage?.setItem(
           LOCAL_KEY,
-          JSON.stringify({ language: this.prefs.language, theme: this.prefs.theme, bundles: this.bundles }),
+          JSON.stringify({ language: this.prefs.language, theme: this.prefs.theme, bundles: this.bundles, spinPriorities: this.spinPriorities, spinPriorityRemaining: this.spinPriorityRemaining }),
         );
       } else {
         globalThis.localStorage?.setItem(PREFS_KEY, JSON.stringify(this.prefs));
@@ -316,6 +326,8 @@ export class KeshtStore {
   detach(): void {
     this.userId = null;
     this.bundles = {};
+    this.spinPriorities = {};
+    this.spinPriorityRemaining = {};
     this.roles = {};
     this.loaded = false;
     this.lastError = null;
@@ -339,14 +351,15 @@ export class KeshtStore {
     if (!client) return;
     // Row level security narrows every one of these to the keshts this account
     // belongs to, so there are no id lists to keep in step.
-    const [keshts, members, rounds, payments, memberships] = await Promise.all([
+    const [keshts, members, rounds, payments, memberships, priorities] = await Promise.all([
       client.from('keshts').select('*'),
       client.from('members').select('*'),
       client.from('rounds').select('*'),
       client.from('payments').select('*'),
       client.from('kesht_members').select('kesht_id, role').eq('user_id', this.userId ?? ''),
+      client.from('kesht_spin_priorities').select('kesht_id, member_ids, remaining_member_ids'),
     ]);
-    const error = keshts.error ?? members.error ?? rounds.error ?? payments.error ?? memberships.error;
+    const error = keshts.error ?? members.error ?? rounds.error ?? payments.error ?? memberships.error ?? priorities.error;
     if (error) throw error;
 
     /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -361,6 +374,13 @@ export class KeshtStore {
       roles[row.kesht_id] = row.role === 'owner' ? 'owner' : row.role === 'manager' ? 'manager' : 'member';
     }
     this.roles = roles;
+    const priorityRows = (priorities.data ?? []) as { kesht_id: string; member_ids: string[] | null; remaining_member_ids?: string[] | null }[];
+    this.spinPriorities = Object.fromEntries(
+      priorityRows.map((row) => [row.kesht_id, Array.isArray(row.member_ids) ? row.member_ids : []]),
+    );
+    this.spinPriorityRemaining = Object.fromEntries(
+      priorityRows.map((row) => [row.kesht_id, Array.isArray(row.remaining_member_ids) ? row.remaining_member_ids : (Array.isArray(row.member_ids) ? row.member_ids : [])]),
+    );
 
     this.loaded = true;
     this.emit();
@@ -385,6 +405,90 @@ export class KeshtStore {
 
   getBundle(keshtId: string): Bundle | null {
     return this.bundles[keshtId] ?? null;
+  }
+
+  getSpinPriorityMemberIds(keshtId: string): string[] {
+    return [...(this.spinPriorities[keshtId] ?? [])];
+  }
+
+  /** Priority members who have not yet received their one-time priority win. */
+  getSpinPriorityRemainingMemberIds(keshtId: string): string[] {
+    return [...(this.spinPriorityRemaining[keshtId] ?? this.spinPriorities[keshtId] ?? [])];
+  }
+
+  /** Stores shared draw priorities. Neon RLS independently restricts writes to the owner. */
+  async setSpinPriorityMemberIds(keshtId: string, memberIds: string[]): Promise<void> {
+    if (!this.canManage(keshtId)) throw new Error('not_kesht_owner');
+    const bundle = this.bundles[keshtId];
+    if (!bundle) throw new Error('kesht_not_found');
+
+    const validIds = new Set(bundle.members.map((member) => member.id));
+    const normalized = [...new Set(memberIds)].filter((memberId) => validIds.has(memberId));
+    const previous = this.spinPriorities[keshtId] ?? [];
+    const previousRemaining = this.spinPriorityRemaining[keshtId] ?? previous;
+    this.spinPriorities[keshtId] = normalized;
+    // Saving a new selection starts a fresh priority sequence.
+    this.spinPriorityRemaining[keshtId] = [...normalized];
+    this.save();
+    this.emit();
+
+    if (this.mode === 'local') return;
+    const client = neon;
+    if (!client) throw new Error('Neon is not configured');
+
+    const write = () => client.rpc('set_kesht_spin_priorities', {
+      p_kesht_id: keshtId,
+      p_member_ids: normalized,
+    });
+
+    let { error } = await write();
+    if (error && isAuthTokenError(error)) {
+      await client.auth.getSession({ forceFetch: true });
+      ({ error } = await write());
+    }
+
+    if (error) {
+      this.spinPriorities[keshtId] = previous;
+      this.spinPriorityRemaining[keshtId] = previousRemaining;
+      this.save();
+      this.fail(error);
+      await this.refresh();
+      throw new Error(reason(error));
+    }
+    this.clearLastError();
+  }
+
+  /** Marks a priority member as having used their one priority win. */
+  async consumeSpinPriorityWinner(keshtId: string, memberId: string): Promise<void> {
+    const selected = this.spinPriorities[keshtId] ?? [];
+    const remaining = this.spinPriorityRemaining[keshtId] ?? selected;
+    if (!selected.includes(memberId) || !remaining.includes(memberId)) return;
+
+    const previous = [...remaining];
+    this.spinPriorityRemaining[keshtId] = remaining.filter((id) => id !== memberId);
+    this.save();
+    this.emit();
+
+    if (this.mode === 'local') return;
+    const client = neon;
+    if (!client) throw new Error('Neon is not configured');
+    const write = () => client.rpc('consume_kesht_spin_priority', {
+      p_kesht_id: keshtId,
+      p_winner_member_id: memberId,
+    });
+    let { error } = await write();
+    if (error && isAuthTokenError(error)) {
+      await client.auth.getSession({ forceFetch: true });
+      ({ error } = await write());
+    }
+    if (error) {
+      this.spinPriorityRemaining[keshtId] = previous;
+      this.save();
+      this.fail(error);
+      await this.refresh();
+      throw new Error(reason(error));
+    }
+    this.clearLastError();
   }
 
   // -------------------------------------------------------------------------

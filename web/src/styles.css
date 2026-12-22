@@ -436,6 +436,34 @@ textarea:focus-visible {
   animation: pop-in 0.28s var(--ease-spring) both;
 }
 
+.overview-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.details-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  text-decoration: none;
+}
+
+.details-icon:hover {
+  color: var(--accent);
+}
+
+.details-icon svg {
+  display: block;
+}
+
 .badge.green {
   background: var(--green-soft);
   color: var(--green);

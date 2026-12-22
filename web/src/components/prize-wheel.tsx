@@ -47,6 +47,7 @@ export function PrizeWheel({
   disabled,
   label,
   busyLabel,
+  winnerIndexes,
   onResult,
 }: {
   names: string[];
@@ -54,6 +55,8 @@ export function PrizeWheel({
   label: string;
   /** Shown on the button while the wheel is in motion. */
   busyLabel?: string;
+  /** Optional indices that may win while every name remains visible. */
+  winnerIndexes?: number[];
   onResult: (index: number) => void;
 }) {
   const [rotation, setRotation] = useState(0);
@@ -89,7 +92,13 @@ export function PrizeWheel({
 
   function spin(): void {
     if (disabled || busy || names.length === 0) return;
-    const winnerIndex = Math.floor(Math.random() * names.length);
+    const validIndexes = winnerIndexes?.filter(
+      (index) => Number.isInteger(index) && index >= 0 && index < names.length,
+    );
+    const candidates = validIndexes && validIndexes.length > 0
+      ? validIndexes
+      : names.map((_, index) => index);
+    const winnerIndex = candidates[Math.floor(Math.random() * candidates.length)];
     const desired = mod(-(winnerIndex + 0.5) * slice, 360);
     const from = mod(angle.current, 360);
     let delta = desired - from;
